@@ -7,8 +7,8 @@ sous Linux : sudo apt install python3-tk)
 import tkinter as tk
 from tkinter import messagebox, scrolledtext, ttk
 
-from . import cesar, substitution, transposition
-from .utils import ALPHABET, normaliser
+from . import cesar, substitution, transposition, vigenere
+from .utils import ALPHABET, majuscules_sans_accents, normaliser
 
 POLICE_TEXTE = ("Consolas", 11)
 POLICE_CLE = ("Consolas", 12)
@@ -19,12 +19,13 @@ LANGUES = {"Français": "fr", "Anglais": "en", "Auto": "auto"}
 class OngletBase(ttk.Frame):
     """Squelette commun : entrée, paramètres, boutons, sortie, barre d'état."""
 
+    TEXTE_ENTREE = "Message d'entrée (converti en majuscules A–Z, sans espaces ni accents)"
+
     def __init__(self, parent):
         super().__init__(parent, padding=10)
         self.columnconfigure(0, weight=1)
 
-        ttk.Label(self, text="Message d'entrée (converti en majuscules A–Z, "
-                             "sans espaces ni accents)").grid(row=0, column=0, sticky="w")
+        ttk.Label(self, text=self.TEXTE_ENTREE).grid(row=0, column=0, sticky="w")
         self.entree = scrolledtext.ScrolledText(self, height=7, wrap="word", font=POLICE_TEXTE)
         self.entree.grid(row=1, column=0, sticky="nsew", pady=(2, 8))
 
@@ -219,6 +220,71 @@ class OngletTransposition(OngletBase):
         self.info("Message déchiffré (les X de fin sont du remplissage).")
 
 
+class OngletVigenere(OngletBase):
+    TEXTE_ENTREE = ("Message d'entrée (majuscules sans accents ; espaces, chiffres et "
+                    "ponctuation conservés)")
+
+    def construire(self):
+        self.zone_params.columnconfigure(1, weight=1)
+        self.cle = tk.StringVar()
+        self.longueur = tk.StringVar(value="7")
+
+        ttk.Label(self.zone_params, text="Clé :").grid(row=0, column=0, sticky="w")
+        ttk.Entry(self.zone_params, textvariable=self.cle, font=POLICE_CLE, width=30).grid(
+            row=0, column=1, sticky="w", padx=8)
+
+        ttk.Label(self.zone_params, text="Longueur de la clé L (casseur) :").grid(
+            row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Spinbox(self.zone_params, from_=1, to=30, width=5, textvariable=self.longueur,
+                    wrap=True).grid(row=1, column=1, sticky="w", padx=8, pady=(6, 0))
+
+        self.ajouter_bouton("Chiffrer", self.chiffrer)
+        self.ajouter_bouton("Déchiffrer", self.dechiffrer)
+        self.ajouter_bouton("Casser (L connue)", self.casser)
+        self.ajouter_bouton("Casser (L inconnue, 2 à 10)", self.casser_inconnue)
+
+    def lire_message(self) -> str:
+        """Ici la ponctuation est conservée : on ne passe pas par normaliser()."""
+        message = majuscules_sans_accents(self.entree.get("1.0", "end-1c"))
+        if not normaliser(message):
+            raise ValueError("Le message est vide : saisissez au moins une lettre.")
+        return message
+
+    def lire_longueur(self) -> int:
+        try:
+            longueur = int(self.longueur.get())
+        except ValueError:
+            raise ValueError("La longueur L doit être un entier.")
+        if longueur < 1:
+            raise ValueError("La longueur L doit être au moins 1.")
+        return longueur
+
+    def chiffrer(self):
+        self.ecrire_sortie(vigenere.chiffrer(self.lire_message(), self.cle.get()))
+        self.info("Message chiffré.")
+
+    def dechiffrer(self):
+        self.ecrire_sortie(vigenere.dechiffrer(self.lire_message(), self.cle.get()))
+        self.info("Message déchiffré.")
+
+    def _afficher_resultat(self, res):
+        self.cle.set(res.cle)
+        self.longueur.set(str(res.longueur))
+        self.ecrire_sortie(res.clair)
+        if res.lisible:
+            self.info(f"Casseur : clé trouvée = {res.cle} (longueur {res.longueur}).")
+        else:
+            self.info(f"Casseur : le texte obtenu avec la clé {res.cle} ne paraît pas lisible. "
+                      f"Longueur incorrecte ou texte trop court ?", erreur=True)
+
+    def casser(self):
+        self._afficher_resultat(
+            vigenere.casser_et_dechiffrer(self.lire_message(), self.lire_longueur()))
+
+    def casser_inconnue(self):
+        self._afficher_resultat(vigenere.casser_longueur_inconnue(self.lire_message()))
+
+
 def main():
     racine = tk.Tk()
     racine.title("CryptoBox — brique 1 : chiffrements classiques")
@@ -235,5 +301,6 @@ def main():
     onglets.add(OngletCesar(onglets), text="César")
     onglets.add(OngletSubstitution(onglets), text="Substitution")
     onglets.add(OngletTransposition(onglets), text="Transposition par colonnes")
+    onglets.add(OngletVigenere(onglets), text="Vigenère")
 
     racine.mainloop()

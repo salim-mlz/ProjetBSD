@@ -37,6 +37,21 @@ def normaliser(texte: str) -> str:
     return "".join(resultat)
 
 
+def majuscules_sans_accents(texte: str) -> str:
+    """Majuscules et accents retirés ; tout le reste (espaces, chiffres, ponctuation,
+    retours à la ligne) est conservé tel quel. Convention de Vigenère.
+
+    >>> majuscules_sans_accents("Clé à l'école")
+    "CLE A L'ECOLE"
+    """
+    resultat = []
+    for caractere in texte.upper():
+        if "̀" <= caractere <= "ͯ":   # accent isolé (forme décomposée) : on l'ignore
+            continue
+        resultat.append(_ACCENTS.get(caractere, caractere))
+    return "".join(resultat)
+
+
 def indice(lettre: str) -> int:
     """A -> 0, B -> 1, ..., Z -> 25."""
     return ord(lettre) - 65
