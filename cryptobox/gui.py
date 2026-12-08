@@ -5,9 +5,9 @@ sous Linux : sudo apt install python3-tk)
 """
 
 import tkinter as tk
-from tkinter import messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-from . import cesar, substitution, transposition, vigenere
+from . import cesar, empreintes, rsa, substitution, transposition, vigenere
 from .utils import ALPHABET, majuscules_sans_accents, normaliser
 
 POLICE_TEXTE = ("Consolas", 11)
@@ -76,6 +76,7 @@ class OngletBase(ttk.Frame):
         try:
             action()
         except ValueError as e:
+            self.vider_resultat()      # on n'affiche pas un ancien résultat après une erreur
             self.info(str(e), erreur=True)
             messagebox.showerror("Saisie invalide", str(e))
 
@@ -94,9 +95,13 @@ class OngletBase(ttk.Frame):
         self.entree.insert("1.0", texte)
         self.info("Le résultat a été placé dans la zone d'entrée.")
 
+    def vider_resultat(self):
+        """Vide la zone Résultat (les onglets avec d'autres zones de résultat la complètent)."""
+        self.sortie.delete("1.0", "end")
+
     def effacer(self):
         self.entree.delete("1.0", "end")
-        self.sortie.delete("1.0", "end")
+        self.vider_resultat()
         self.info("")
 
 
@@ -200,6 +205,12 @@ class OngletTransposition(OngletBase):
         self.tableau.grid(row=8, column=0, sticky="nsew", pady=(2, 0))
         self.rowconfigure(8, weight=1)
 
+    def vider_resultat(self):
+        super().vider_resultat()
+        self.tableau.config(state="normal")
+        self.tableau.delete("1.0", "end")
+        self.tableau.config(state="disabled")
+
     def afficher_tableau(self, clair: str, motcle: str):
         self.tableau.config(state="normal")
         self.tableau.delete("1.0", "end")
@@ -285,6 +296,141 @@ class OngletVigenere(OngletBase):
         self._afficher_resultat(vigenere.casser_longueur_inconnue(self.lire_message()))
 
 
+def _entier(variable, nom: str) -> int:
+    try:
+        return int(variable.get())
+    except ValueError:
+        raise ValueError(f"{nom} doit être un nombre entier.")
+
+
+class OngletRSA(OngletBase):
+    TEXTE_ENTREE = ("Mot à chiffrer (lettres A–Z), ou nombres séparés par des espaces "
+                    "à déchiffrer (un nombre par lettre)")
+
+    def construire(self):
+        self.p, self.q, self.e = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        self.n, self.d = tk.StringVar(), tk.StringVar()
+
+        ligne1 = ttk.Frame(self.zone_params)
+        ligne1.pack(fill="x")
+        for nom, variable in (("p", self.p), ("q", self.q), ("e", self.e)):
+            ttk.Label(ligne1, text=f"{nom} =").pack(side="left", padx=(0, 4))
+            ttk.Entry(ligne1, textvariable=variable, width=8, font=POLICE_CLE).pack(
+                side="left", padx=(0, 12))
+        ttk.Button(ligne1, text="Calculer n, φ, d",
+                   command=lambda: self.executer(self.calculer)).pack(side="left")
+
+        ligne2 = ttk.Frame(self.zone_params)
+        ligne2.pack(fill="x", pady=(8, 0))
+        for nom, variable in (("n", self.n), ("d", self.d)):
+            ttk.Label(ligne2, text=f"{nom} =").pack(side="left", padx=(0, 4))
+            ttk.Entry(ligne2, textvariable=variable, width=12, font=POLICE_CLE).pack(
+                side="left", padx=(0, 12))
+        ttk.Label(ligne2, text="(n, e) = clé publique, (n, d) = clé privée").pack(side="left")
+
+        self.ajouter_bouton("Chiffrer (n, e)", self.chiffrer)
+        self.ajouter_bouton("Déchiffrer (n, d)", self.dechiffrer)
+        self.ajouter_bouton("Casser (n, e) puis déchiffrer", self.casser)
+
+    def lire_message(self) -> str:
+        message = self.entree.get("1.0", "end-1c").strip()
+        if not message:
+            raise ValueError("Saisissez un mot (à chiffrer) ou des nombres (à déchiffrer).")
+        return message
+
+    def calculer(self):
+        cles = rsa.calculer_cles(_entier(self.p, "p"), _entier(self.q, "q"), _entier(self.e, "e"))
+        self.n.set(str(cles.n))
+        self.d.set(str(cles.d))
+        self.info(f"n = {cles.n}, φ = {cles.phi}, d = {cles.d}")
+
+    def chiffrer(self):
+        nombres = rsa.chiffrer_mot(self.lire_message(), _entier(self.e, "e"), _entier(self.n, "n"))
+        self.ecrire_sortie(" ".join(str(x) for x in nombres))
+        self.info("Mot chiffré : un nombre par lettre.")
+
+    def dechiffrer(self):
+        mot = rsa.dechiffrer_mot(rsa.lire_nombres(self.lire_message()),
+                                 _entier(self.d, "d"), _entier(self.n, "n"))
+        self.ecrire_sortie(mot)
+        self.info("Message déchiffré.")
+
+    def casser(self):
+        cles = rsa.casser(_entier(self.n, "n"), _entier(self.e, "e"))
+        mot = rsa.dechiffrer_mot(rsa.lire_nombres(self.lire_message()), cles.d, cles.n)
+        self.p.set(str(cles.p))
+        self.q.set(str(cles.q))
+        self.d.set(str(cles.d))
+        self.ecrire_sortie(mot)
+        self.info(f"Clé cassée : n = {cles.p} × {cles.q}, φ = {cles.phi}, d = {cles.d}.")
+
+
+class OngletSHA256(OngletBase):
+    TEXTE_ENTREE = "Texte à hacher (utilisé tel quel : aucune normalisation)"
+
+    def construire(self):
+        self.zone_params.columnconfigure(1, weight=1)
+        self.fichier1, self.fichier2 = tk.StringVar(), tk.StringVar()
+        self.empreinte = tk.StringVar()
+
+        for ligne, (nom, variable) in enumerate((("Fichier 1 :", self.fichier1),
+                                                  ("Fichier 2 :", self.fichier2))):
+            ttk.Label(self.zone_params, text=nom).grid(row=ligne, column=0, sticky="w", pady=2)
+            ttk.Entry(self.zone_params, textvariable=variable).grid(
+                row=ligne, column=1, sticky="ew", padx=8, pady=2)
+            ttk.Button(self.zone_params, text="Parcourir…",
+                       command=lambda v=variable: self.parcourir(v)).grid(row=ligne, column=2)
+        ttk.Label(self.zone_params, text="Empreinte :").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Entry(self.zone_params, textvariable=self.empreinte, font=POLICE_TEXTE).grid(
+            row=2, column=1, columnspan=2, sticky="ew", padx=8, pady=2)
+
+        self.ajouter_bouton("SHA-256 du texte", self.hacher_texte)
+        self.ajouter_bouton("SHA-256 du fichier 1", self.hacher_fichier)
+        self.ajouter_bouton("Comparer les fichiers 1 et 2", self.comparer)
+        self.ajouter_bouton("Retrouver un mot de passe (4 lettres)", self.retrouver)
+
+    def lire_message(self) -> str:
+        return self.entree.get("1.0", "end-1c")      # le texte vide est permis
+
+    def parcourir(self, variable):
+        chemin = filedialog.askopenfilename()
+        if chemin:
+            variable.set(chemin)
+
+    def _chemin(self, variable, nom):
+        chemin = variable.get().strip().strip('"')
+        if not chemin:
+            raise ValueError(f"Choisissez le {nom}.")
+        return chemin
+
+    def hacher_texte(self):
+        self.ecrire_sortie(empreintes.sha256_texte(self.lire_message()))
+        self.info("Empreinte SHA-256 du texte.")
+
+    def hacher_fichier(self):
+        self.ecrire_sortie(empreintes.sha256_fichier(self._chemin(self.fichier1, "fichier 1")))
+        self.info("Empreinte SHA-256 du fichier 1.")
+
+    def comparer(self):
+        identiques, e1, e2 = empreintes.comparer_fichiers(
+            self._chemin(self.fichier1, "fichier 1"), self._chemin(self.fichier2, "fichier 2"))
+        verdict = "IDENTIQUES" if identiques else "DIFFÉRENTS (au moins un fichier a été modifié)"
+        self.ecrire_sortie(f"Fichier 1 : {e1}\nFichier 2 : {e2}\n\nLes fichiers sont {verdict}.")
+        self.info("Les fichiers sont identiques." if identiques else
+                  "Les fichiers sont différents.", erreur=not identiques)
+
+    def retrouver(self):
+        self.info("Recherche en cours (26⁴ = 456 976 essais)...")
+        self.update_idletasks()
+        mot = empreintes.casser_mot_de_passe(self.empreinte.get(), 4)
+        if mot is None:
+            self.ecrire_sortie("Aucun mot de passe de 4 lettres majuscules ne correspond.")
+            self.info("Mot de passe introuvable.", erreur=True)
+        else:
+            self.ecrire_sortie(mot)
+            self.info(f"Mot de passe retrouvé : {mot}")
+
+
 def main():
     racine = tk.Tk()
     racine.title("CryptoBox — brique 1 : chiffrements classiques")
@@ -302,5 +448,7 @@ def main():
     onglets.add(OngletSubstitution(onglets), text="Substitution")
     onglets.add(OngletTransposition(onglets), text="Transposition par colonnes")
     onglets.add(OngletVigenere(onglets), text="Vigenère")
+    onglets.add(OngletRSA(onglets), text="RSA jouet")
+    onglets.add(OngletSHA256(onglets), text="SHA-256")
 
     racine.mainloop()
