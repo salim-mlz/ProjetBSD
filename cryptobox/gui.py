@@ -433,7 +433,7 @@ class OngletSHA256(OngletBase):
 
 def main():
     racine = tk.Tk()
-    racine.title("CryptoBox — brique 1 : chiffrements classiques")
+    racine.title("CryptoBox — outils de chiffrement et de hachage")
     racine.geometry("880x740")
     racine.minsize(720, 620)
 
